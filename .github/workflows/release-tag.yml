@@ -19,24 +19,39 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Compute next version
+      - name: Compute version
         id: ver
-        env:
-          PREFIX: ${{ github.ref_name }}-v-
         run: |
-          last=$(git tag --list "${PREFIX}*" | sed "s/^${PREFIX}//" | sort -V | tail -n1)
-          if [ -z "$last" ]; then
-            next="1.00"
+          if [ "${GITHUB_REF_NAME}" = "qa" ]; then
+            # QA: bump the last qa tag by 0.01
+            last=$(git tag --list 'qa-v-*' | sed 's/^qa-v-//' | sort -V | tail -n1)
+            if [ -z "$last" ]; then
+              next="1.00"
+            else
+              major=${last%%.*}
+              minor=$((10#${last##*.}))
+              minor=$((minor + 1))
+              if [ "$minor" -gt 99 ]; then major=$((major + 1)); minor=0; fi
+              next=$(printf "%d.%02d" "$major" "$minor")
+            fi
+            echo "tag=qa-v-$next" >> "$GITHUB_OUTPUT"
           else
-            major=${last%%.*}
-            minor=$((10#${last##*.}))
-            minor=$((minor + 1))
-            if [ "$minor" -gt 99 ]; then major=$((major + 1)); minor=0; fi
-            next=$(printf "%d.%02d" "$major" "$minor")
+            # PROD: reuse the latest qa version contained in this commit
+            qa=$(git tag --merged HEAD --list 'qa-v-*' | sed 's/^qa-v-//' | sort -V | tail -n1)
+            if [ -z "$qa" ]; then
+              echo "::error::No qa-v-* tag found in this commit. Merge qa into prod first."
+              exit 1
+            fi
+            tag="prod-v-$qa"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::warning::$tag already exists. No new QA version in this push, skipping."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            fi
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
-          echo "tag=${PREFIX}${next}" >> "$GITHUB_OUTPUT"
 
       - name: Create tag and release
+        if: steps.ver.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
