@@ -1,0 +1,48 @@
+name: Release Tag
+
+on:
+  push:
+    branches: [qa, prod]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  tag-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: ver
+        env:
+          PREFIX: ${{ github.ref_name }}-v-
+        run: |
+          last=$(git tag --list "${PREFIX}*" | sed "s/^${PREFIX}//" | sort -V | tail -n1)
+          if [ -z "$last" ]; then
+            next="1.00"
+          else
+            major=${last%%.*}
+            minor=$((10#${last##*.}))
+            minor=$((minor + 1))
+            if [ "$minor" -gt 99 ]; then major=$((major + 1)); minor=0; fi
+            next=$(printf "%d.%02d" "$major" "$minor")
+          fi
+          echo "tag=${PREFIX}${next}" >> "$GITHUB_OUTPUT"
+
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.ver.outputs.tag }}" \
+            --target "${{ github.sha }}" \
+            --title "${{ steps.ver.outputs.tag }}" \
+            --notes "${{ steps.ver.outputs.tag }}" \
+            --generate-notes \
+            --latest
